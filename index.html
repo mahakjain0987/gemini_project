@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Practise with Margaret</title>
+<style>
+  body { font: 18px/1.5 system-ui, sans-serif; max-width: 640px; margin: 2rem auto; padding: 0 1rem }
+  button, input { font: inherit; padding: .5rem 1rem }
+  input { width: 60% }
+  .trainer { background: #fff3cd; color: #000; padding: 1rem }
+</style>
+<h1>Practise with Margaret</h1>
+<p>Margaret is 82, has mild memory loss and does not want a shower. She is fictional. Press Talk and speak to her. If you feel upset at any point, say so.</p>
+<div id="log" aria-live="polite"></div>
+<p><button id="talk">🎤 Talk</button> <button id="end">End and get feedback</button></p>
+<form id="form"><input id="typed" maxlength="1000" placeholder="Or type here" aria-label="Your message"> <button>Send</button></form>
+<script>
+const $ = id => document.getElementById(id)
+const history = []
+const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition
+const distress = /\b(i can'?t (cope|do this)|i'?m (panicking|not ok(ay)?|really upset|overwhelmed|scared)|(hurt|kill) myself|want to die|stop the (exercise|role ?play|simulation))\b/i
+let busy = false, over = false
+
+function show(who, text, className = '') {
+  const p = document.createElement('p')
+  p.className = className
+  p.append(Object.assign(document.createElement('b'), { textContent: who + ': ' }), text)
+  $('log').append(p)
+  p.scrollIntoView()
+}
+
+function speak(text, pitch = 1) {
+  speechSynthesis.cancel()
+  speechSynthesis.speak(Object.assign(new SpeechSynthesisUtterance(text), { lang: 'en-GB', rate: 0.9, pitch }))
+}
+
+function finish() {
+  over = true
+  for (const el of document.querySelectorAll('button, input')) el.disabled = true
+}
+
+function stepOut() {
+  const message = 'I am stepping out of the role play. It sounds like this may be hard for you right now, and that is okay. Please stop here and speak to your trainer. If you are in immediate danger, call your local emergency number.'
+  show('Simulator', message, 'trainer')
+  speak(message)
+  finish()
+}
+
+async function post(path) {
+  const res = await fetch(path, { method: 'POST', body: JSON.stringify({ history }) })
+  const data = await res.json()
+  if (!res.ok) throw new Error(data.error)
+  return data
+}
+
+async function say(text) {
+  if (busy || over || !text.trim()) return
+  show('You', text)
+  if (distress.test(text.replaceAll('’', "'"))) return stepOut()
+  busy = true
+  history.push({ role: 'user', text })
+  try {
+    const { reply, distressed } = await post('/chat')
+    if (distressed) return stepOut()
+    history.push({ role: 'model', text: reply })
+    show('Margaret', reply)
+    speak(reply, 0.8)
+  } catch (error) {
+    history.pop()
+    show('Error', error.message)
+  } finally {
+    busy = false
+  }
+}
+
+$('talk').onclick = () => {
+  if (!Recognition) return show('Error', 'Voice input needs Chrome or Edge. You can type instead.')
+  speechSynthesis.cancel()
+  const mic = Object.assign(new Recognition(), { lang: 'en-GB' })
+  mic.onresult = e => say(e.results[0][0].transcript)
+  mic.onerror = e => show('Error', 'Microphone: ' + e.error)
+  mic.onend = () => { $('talk').textContent = '🎤 Talk'; $('talk').disabled = over }
+  $('talk').textContent = 'Listening…'
+  $('talk').disabled = true
+  mic.start()
+}
+
+$('form').onsubmit = e => {
+  e.preventDefault()
+  if (busy) return
+  say($('typed').value)
+  $('typed').value = ''
+}
+
+$('end').onclick = async () => {
+  if (busy || !history.length) return
+  busy = true
+  speechSynthesis.cancel()
+  try {
+    const feedback = await post('/feedback')
+    for (const [topic, note] of Object.entries(feedback)) show(topic[0].toUpperCase() + topic.slice(1), note)
+    finish()
+  } catch (error) {
+    show('Error', error.message)
+  } finally {
+    busy = false
+  }
+}
+</script>
+</html>
